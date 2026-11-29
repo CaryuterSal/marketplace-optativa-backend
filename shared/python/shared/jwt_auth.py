@@ -28,7 +28,7 @@ def issue_onboarding_token(country_code: str, phone_number: str) -> str:
         "country_code": country_code,
         "phone_number": phone_number,
         "iat": now,
-        "exp": now + 900,  # 15 minutos
+        "exp": now + 900,
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 

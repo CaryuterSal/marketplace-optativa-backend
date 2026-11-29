@@ -54,7 +54,6 @@ def handle_create_payment_method(user_id: int, event: dict):
     is_default = 1 if body.get("is_default") else 0
     conn = get_connection("db_commerce")
     with conn.cursor() as cur:
-        # Validar que la dirección de facturación pertenezca al usuario
         cur.execute(
             "SELECT id FROM address WHERE id = %s AND users_id = %s",
             (body["billing_address_id"], user_id),

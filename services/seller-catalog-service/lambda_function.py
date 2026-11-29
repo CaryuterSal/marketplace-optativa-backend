@@ -1,9 +1,8 @@
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
 from shared.db_mysql import get_connection
-from shared.db_dynamo import get_table
 from shared.jwt_auth import require_auth
+from shared.event_bus import publish_event
 from shared.http_responses import response, error_response, parse_body, get_path_param
 
 
@@ -126,7 +125,6 @@ def handle_create_product(user_id: int, event: dict):
     stock = int(body["initial_stock"])
     now_iso = datetime.now(timezone.utc).isoformat()
 
-    # 1. Escritura transaccional en MySQL db_catalog
     conn_cat = get_connection("db_catalog")
     with conn_cat.cursor() as cur:
         cur.execute("SELECT id FROM categories LIMIT 1")
@@ -150,28 +148,29 @@ def handle_create_product(user_id: int, event: dict):
             "INSERT INTO product_revisions (revision_date, products_id, price) VALUES (NOW(), %s, %s)",
             (prod_id, price),
         )
-
-        inv_id = f"INV-{uuid.uuid4().hex[:12]}"
         cur.execute(
             "INSERT INTO inventory (id, warehouses_id, products_id, stock_quantity) VALUES (%s, %s, %s, %s)",
-            (inv_id, body["warehouse_id"], prod_id, stock),
+            (f"INV-{uuid.uuid4().hex[:12]}", body["warehouse_id"], prod_id, stock),
         )
     conn_cat.commit()
 
-    # 2. Dual-Write en DynamoDB Products (atributos dinámicos e imágenes)
-    dynamo_prods = get_table("DYNAMO_PRODUCTS_TABLE", "Products")
-    dynamo_prods.put_item(Item={
-        "ProductID": pub_uuid_str,
-        "SellerID": f"SELL-{seller_id}",
-        "Name": body["name"],
-        "CategoryID": body["category_id"],
-        "Price": Decimal(str(price)),
-        "Status": "ACTIVE" if stock > 0 else "OUT_OF_STOCK",
-        "Tags": body.get("tags", []),
-        "Images": body["images"],
-        "Attributes": body["attributes"],
-        "CreatedAt": now_iso,
-    })
+    publish_event(
+        source="marketplace.seller",
+        detail_type="ProductUpserted",
+        detail={
+            "action": "CREATED",
+            "product_public_id": pub_uuid_str,
+            "seller_id": seller_id,
+            "name": body["name"],
+            "category_id": body["category_id"],
+            "price": price,
+            "stock": stock,
+            "tags": body.get("tags", []),
+            "images": body["images"],
+            "attributes": body["attributes"],
+            "created_at": now_iso,
+        },
+    )
 
     return response(201, {
         "public_id": pub_uuid_str,
@@ -215,11 +214,14 @@ def handle_update_price(user_id: int, public_id: str, event: dict):
         )
     conn_cat.commit()
 
-    dynamo_prods = get_table("DYNAMO_PRODUCTS_TABLE", "Products")
-    dynamo_prods.update_item(
-        Key={"ProductID": public_id},
-        UpdateExpression="SET Price = :p",
-        ExpressionAttributeValues={":p": Decimal(str(new_price))},
+    publish_event(
+        source="marketplace.seller",
+        detail_type="ProductUpserted",
+        detail={
+            "action": "PRICE_UPDATED",
+            "product_public_id": public_id,
+            "price": new_price,
+        },
     )
     return response(200, {"public_id": public_id, "price": new_price})
 

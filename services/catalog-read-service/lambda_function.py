@@ -1,6 +1,5 @@
 import math
 import uuid
-from decimal import Decimal
 from boto3.dynamodb.conditions import Attr
 from shared.db_mysql import get_connection
 from shared.db_dynamo import get_table

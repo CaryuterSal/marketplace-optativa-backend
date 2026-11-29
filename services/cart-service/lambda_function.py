@@ -29,7 +29,6 @@ def lambda_handler(event, context):
 
 
 def _get_or_create_active_cart(cur, user_id: int) -> dict:
-    # Un carrito está activo si aún no se convierte en registro de `order`
     cur.execute(
         """
         SELECT c.id, c.public_id, c.updated_at

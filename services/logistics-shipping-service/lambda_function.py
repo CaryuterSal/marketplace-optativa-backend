@@ -1,5 +1,6 @@
 from shared.db_mysql import get_connection
 from shared.jwt_auth import require_auth
+from shared.event_bus import publish_event
 from shared.http_responses import response, error_response, parse_body, get_path_param, get_query_param
 
 
@@ -120,10 +121,11 @@ def handle_seller_update_shipment(user_id: int, shipment_id: int, event: dict):
     with conn.cursor() as cur:
         seller_id = _get_seller_id(cur, user_id)
         cur.execute(
-            "SELECT id FROM shipments WHERE id = %s AND sellers_id = %s",
+            "SELECT id, order_carts_id FROM shipments WHERE id = %s AND sellers_id = %s",
             (shipment_id, seller_id),
         )
-        if not cur.fetchone():
+        existing = cur.fetchone()
+        if not existing:
             return error_response(404, "SHIPMENT_NOT_FOUND", "Envío no encontrado para este vendedor.")
 
         updates, params = [], []
@@ -156,4 +158,18 @@ def handle_seller_update_shipment(user_id: int, shipment_id: int, event: dict):
         )
         updated = cur.fetchone()
     conn.commit()
+
+    publish_event(
+        source="marketplace.logistics",
+        detail_type="ShipmentUpdated",
+        detail={
+            "shipment_id": shipment_id,
+            "order_id": existing["order_carts_id"],
+            "seller_id": seller_id,
+            "status": updated["status"],
+            "tracking_number": updated["tracking_number"],
+            "carrier": updated["carrier"],
+        },
+    )
+
     return response(200, updated)

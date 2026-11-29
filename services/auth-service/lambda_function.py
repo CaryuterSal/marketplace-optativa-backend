@@ -1,5 +1,4 @@
 import random
-import time
 import uuid
 from datetime import datetime, timezone
 from shared.db_mysql import get_connection
@@ -71,7 +70,6 @@ def handle_send_code(event):
         )
     conn.commit()
 
-    # Nota: En producción integrar AWS SNS aquí para enviar `code` por SMS
     return response(200, {
         "message": "Código de 5 dígitos enviado.",
         "expires_in_seconds": 300,
@@ -100,7 +98,6 @@ def handle_verify_code(event):
         if not valid_row:
             return error_response(400, "INVALID_OTP", "Código incorrecto o expirado.")
 
-        # Marcar teléfono como validado y limpiar códigos usados
         cur.execute(
             """
             UPDATE phone_numbers pn
@@ -115,7 +112,6 @@ def handle_verify_code(event):
             (country_code, phone_number),
         )
 
-        # Buscar si el usuario ya existe
         cur.execute(
             """
             SELECT u.id, u.public_id, u.first_name, u.last_name, u.birthday, u.created_at,
