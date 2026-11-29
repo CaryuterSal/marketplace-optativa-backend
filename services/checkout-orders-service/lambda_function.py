@@ -2,7 +2,8 @@ import json
 import math
 import uuid
 from collections import defaultdict
-from shared.db_mysql import get_connection
+from shared.db_mysql import get_connection as get_mysql_connection
+from shared.db_postgres import get_connection as get_pg_connection
 from shared.jwt_auth import require_auth
 from shared.event_bus import publish_event
 from shared.http_responses import response, error_response, parse_body, get_path_param, get_query_param
@@ -42,15 +43,15 @@ def handle_checkout(user_id: int, event: dict):
     if not payment_method_id or not shipping_address_id or not shipping_selections:
         raise ValueError("payment_method_id, shipping_address_id y seller_shipping_selections son obligatorios.")
 
-    conn_comm = get_connection("db_commerce")
-    conn_cat = get_connection("db_catalog")
+    conn_comm = get_pg_connection("db_commerce")
+    conn_cat = get_mysql_connection("db_catalog")
 
     try:
         with conn_comm.cursor() as cur_comm, conn_cat.cursor() as cur_cat:
             cur_comm.execute(
                 """
                 SELECT c.id FROM carts c
-                LEFT JOIN `order` o ON o.carts_id = c.id
+                LEFT JOIN orders o ON o.carts_id = c.id
                 WHERE c.users_id = %s AND o.carts_id IS NULL
                 ORDER BY c.id DESC LIMIT 1
                 """,
@@ -143,7 +144,7 @@ def handle_checkout(user_id: int, event: dict):
 
             cur_comm.execute(
                 """
-                INSERT INTO `order` (
+                INSERT INTO orders (
                     carts_id, users_id, payment_methods_id, shipping_address_id,
                     status, created_at, total, subtotal, discount_total, shipping_total
                 )
@@ -166,6 +167,7 @@ def handle_checkout(user_id: int, event: dict):
                             final_price, order_carts_id, selected_attributes
                         )
                         VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
                         """,
                         (
                             ci["id"], ci["products_id"], ci["quantity"],
@@ -173,7 +175,7 @@ def handle_checkout(user_id: int, event: dict):
                             ci.get("selected_attributes"),
                         ),
                     )
-                    oi_id = cur_comm.lastrowid
+                    oi_id = cur_comm.fetchone()["id"]
                     event_items.append({
                         "order_item_id": oi_id,
                         "product_id": ci["products_id"],
@@ -195,7 +197,7 @@ def handle_checkout(user_id: int, event: dict):
                         "selected_attributes": sel_attrs,
                     })
 
-            cur_comm.execute("SELECT created_at FROM `order` WHERE carts_id = %s", (cart_id,))
+            cur_comm.execute("SELECT created_at FROM orders WHERE carts_id = %s", (cart_id,))
             created_at = cur_comm.fetchone()["created_at"]
 
         conn_comm.commit()
@@ -233,12 +235,12 @@ def handle_list_orders(user_id: int, event: dict):
     limit = min(50, max(1, int(get_query_param(event, "limit", 10))))
     offset = (page - 1) * limit
 
-    conn_comm = get_connection("db_commerce")
+    conn_comm = get_pg_connection("db_commerce")
     with conn_comm.cursor() as cur:
-        cur.execute("SELECT COUNT(*) AS total FROM `order` WHERE users_id = %s", (user_id,))
+        cur.execute("SELECT COUNT(*) AS total FROM orders WHERE users_id = %s", (user_id,))
         total_items = cur.fetchone()["total"]
         cur.execute(
-            "SELECT carts_id FROM `order` WHERE users_id = %s ORDER BY created_at DESC LIMIT %s OFFSET %s",
+            "SELECT carts_id FROM orders WHERE users_id = %s ORDER BY created_at DESC LIMIT %s OFFSET %s",
             (user_id, limit, offset),
         )
         order_ids = [r["carts_id"] for r in cur.fetchall()]
@@ -263,9 +265,9 @@ def handle_get_order(user_id: int, order_id: int):
 
 
 def _build_order_payload(user_id: int, order_id: int) -> dict | None:
-    conn_comm = get_connection("db_commerce")
+    conn_comm = get_pg_connection("db_commerce")
     with conn_comm.cursor() as cur:
-        cur.execute("SELECT * FROM `order` WHERE carts_id = %s AND users_id = %s", (order_id, user_id))
+        cur.execute("SELECT * FROM orders WHERE carts_id = %s AND users_id = %s", (order_id, user_id))
         order = cur.fetchone()
         if not order:
             return None
@@ -287,7 +289,7 @@ def _build_order_payload(user_id: int, order_id: int) -> dict | None:
     prods_map = {}
     if prod_ids:
         placeholders = ",".join(["%s"] * len(prod_ids))
-        conn_cat = get_connection("db_catalog")
+        conn_cat = get_mysql_connection("db_catalog")
         with conn_cat.cursor() as cur_cat:
             cur_cat.execute(
                 f"SELECT id, public_id, name FROM products WHERE id IN ({placeholders})",

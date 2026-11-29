@@ -1,4 +1,4 @@
-from shared.db_mysql import get_connection
+from shared.db_postgres import get_connection
 from shared.jwt_auth import require_auth
 from shared.http_responses import response, error_response, parse_body
 
@@ -51,7 +51,7 @@ def handle_create_payment_method(user_id: int, event: dict):
         if not body.get(req):
             raise ValueError(f"El campo '{req}' es obligatorio.")
 
-    is_default = 1 if body.get("is_default") else 0
+    is_default = bool(body.get("is_default"))
     conn = get_connection("db_commerce")
     with conn.cursor() as cur:
         cur.execute(
@@ -62,7 +62,7 @@ def handle_create_payment_method(user_id: int, event: dict):
             raise ValueError("billing_address_id no válida para este usuario.")
 
         if is_default:
-            cur.execute("UPDATE payment_methods SET is_default = 0 WHERE users_id = %s", (user_id,))
+            cur.execute("UPDATE payment_methods SET is_default = FALSE WHERE users_id = %s", (user_id,))
 
         cur.execute(
             """
@@ -71,6 +71,7 @@ def handle_create_payment_method(user_id: int, event: dict):
                 exp_month, exp_year, is_default, created_at, users_id, billing_address_id
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s, %s)
+            RETURNING id
             """,
             (
                 body["provider"],
@@ -85,7 +86,7 @@ def handle_create_payment_method(user_id: int, event: dict):
                 body["billing_address_id"],
             ),
         )
-        pm_id = cur.lastrowid
+        pm_id = cur.fetchone()["id"]
         cur.execute("SELECT * FROM payment_methods WHERE id = %s", (pm_id,))
         row = cur.fetchone()
     conn.commit()

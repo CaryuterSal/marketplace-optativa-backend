@@ -1,0 +1,1403 @@
+openapi: 3.0.3
+info:
+  title: Marketplace BFF and Commerce API
+  version: 1.0.0
+  description: >
+    Especificación unificada (Backend-for-Frontend) para el Marketplace.
+    Abstrae la persistencia híbrida entre db_commerce, db_catalog y DynamoDB,
+    exponiendo contratos JSON limpios, identificadores públicos (UUID) y autenticación stateless vía JWT.
+
+servers:
+  - url: http://localhost:4010
+    description: Mock Server Local (Prism) para desarrollo Frontend
+  - url: http://localhost:8080/api/v1
+    description: Servidor de Desarrollo Local Backend
+  - url: https://api.tudominio.com/v1
+    description: Producción
+
+tags:
+  - name: Auth and Onboarding
+    description: Verificación telefónica por SMS, registro y autenticación stateless (JWT y DynamoDB TTL)
+  - name: Catalog and Discovery
+    description: Exploración de categorías, tags en tendencia, búsqueda y detalle híbrido de productos
+  - name: User Profile and Addresses
+    description: Perfil de comprador, gestión de direcciones con geolocalización y métodos de pago tokenizados
+  - name: Cart and Checkout
+    description: Gestión de carrito con atributos dinámicos, cálculo de envíos multi-seller y creación de órdenes
+  - name: Orders and Tracking
+    description: Historial de compras y seguimiento detallado de envíos divididos por vendedor
+  - name: Seller Center
+    description: Onboarding de vendedores, almacenes, publicación dual-write de productos, precios, descuentos y envíos
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token JWT emitido tras verificación/registro y respaldado en DynamoDB UserSessions.
+
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: OUT_OF_STOCK
+        message:
+          type: string
+          example: Uno o más productos no cuentan con inventario suficiente.
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              issue:
+                type: string
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total_items, total_pages]
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        total_items:
+          type: integer
+          example: 145
+        total_pages:
+          type: integer
+          example: 8
+
+    SendPhoneCodeRequest:
+      type: object
+      required: [country_code, phone_number]
+      properties:
+        country_code:
+          type: string
+          minLength: 2
+          maxLength: 2
+          example: MX
+        phone_number:
+          type: string
+          example: "5512345678"
+
+    VerifyPhoneCodeRequest:
+      type: object
+      required: [country_code, phone_number, code]
+      properties:
+        country_code:
+          type: string
+          example: MX
+        phone_number:
+          type: string
+          example: "5512345678"
+        code:
+          type: string
+          minLength: 5
+          maxLength: 5
+          example: "48291"
+
+    AuthResponse:
+      type: object
+      required: [is_new_user]
+      properties:
+        is_new_user:
+          type: boolean
+        onboarding_token:
+          type: string
+          nullable: true
+        access_token:
+          type: string
+          nullable: true
+        expires_in:
+          type: integer
+          example: 86400
+        user:
+          $ref: '#/components/schemas/UserProfile'
+
+    RegisterUserRequest:
+      type: object
+      required: [onboarding_token, first_name, last_name]
+      properties:
+        onboarding_token:
+          type: string
+        first_name:
+          type: string
+          maxLength: 45
+          example: Carlos
+        last_name:
+          type: string
+          maxLength: 45
+          example: Mendoza
+        birthday:
+          type: string
+          format: date
+          nullable: true
+          example: "1995-08-21"
+
+    UserProfile:
+      type: object
+      required: [public_id, first_name, last_name, is_seller, created_at]
+      properties:
+        public_id:
+          type: string
+          example: usr_01J8X9K2M4N5P6Q7R8S9T0
+        first_name:
+          type: string
+          example: Carlos
+        last_name:
+          type: string
+          example: Mendoza
+        birthday:
+          type: string
+          format: date
+          nullable: true
+        phone:
+          type: object
+          properties:
+            country_code:
+              type: string
+              example: MX
+            number:
+              type: string
+              example: "5512345678"
+            validated:
+              type: boolean
+              example: true
+        is_seller:
+          type: boolean
+          example: false
+        seller_info:
+          type: object
+          nullable: true
+          properties:
+            seller_id:
+              type: integer
+              format: int64
+              example: 501
+            rfc:
+              type: string
+              example: MEGC950821ABC
+        created_at:
+          type: string
+          format: date-time
+
+    AddressInput:
+      type: object
+      required: [country_code, postal_code, state, city, street, ext_num]
+      properties:
+        country_code:
+          type: string
+          example: MX
+        postal_code:
+          type: string
+          minLength: 5
+          maxLength: 5
+          example: "62760"
+        state:
+          type: string
+          example: Morelos
+        city:
+          type: string
+          example: Emiliano Zapata
+        street:
+          type: string
+          example: Av. Universidad
+        ext_num:
+          type: string
+          example: "104"
+        int_num:
+          type: string
+          nullable: true
+          example: Depto 4B
+        comments:
+          type: string
+          nullable: true
+          example: Portón negro frente al parque
+        coordinates:
+          type: object
+          nullable: true
+          properties:
+            lat:
+              type: number
+              format: double
+              example: 18.8351
+            lng:
+              type: number
+              format: double
+              example: -99.1815
+
+    AddressResponse:
+      allOf:
+        - type: object
+          required: [id]
+          properties:
+            id:
+              type: integer
+              format: int64
+              example: 12
+        - $ref: '#/components/schemas/AddressInput'
+
+    PaymentMethodInput:
+      type: object
+      required: [provider, payment_type, provider_token, billing_address_id]
+      properties:
+        provider:
+          type: string
+          enum: [STRIPE, PAYPAL, MERCADOPAGO]
+          example: STRIPE
+        payment_type:
+          type: string
+          enum: [CREDIT_CARD, DEBIT_CARD, TRANSFER]
+          example: CREDIT_CARD
+        provider_token:
+          type: string
+          example: pm_1Q2w3E4r5T6y7U8i9O0p
+        card_brand:
+          type: string
+          enum: [VISA, MASTERCARD, AMEX]
+          nullable: true
+          example: VISA
+        card_last_four:
+          type: string
+          nullable: true
+          example: "4242"
+        exp_month:
+          type: integer
+          nullable: true
+          example: 12
+        exp_year:
+          type: integer
+          nullable: true
+          example: 2029
+        billing_address_id:
+          type: integer
+          format: int64
+          example: 12
+        is_default:
+          type: boolean
+          default: false
+
+    PaymentMethodResponse:
+      allOf:
+        - type: object
+          required: [id, created_at]
+          properties:
+            id:
+              type: integer
+              format: int64
+              example: 7
+            created_at:
+              type: string
+              format: date-time
+        - $ref: '#/components/schemas/PaymentMethodInput'
+
+    CategoryNode:
+      type: object
+      required: [category_id, name, slug, is_active]
+      properties:
+        category_id:
+          type: string
+          example: CAT-TECH-01
+        name:
+          type: string
+          example: Laptops y Computadoras
+        slug:
+          type: string
+          example: laptops-y-computadoras
+        parent_category_id:
+          type: string
+          nullable: true
+          example: CAT-TECH-MAIN
+        description:
+          type: string
+        is_active:
+          type: boolean
+          example: true
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryNode'
+
+    TagItem:
+      type: object
+      required: [tag_id, name, slug, usage_count]
+      properties:
+        tag_id:
+          type: string
+          example: TAG-APPLE
+        name:
+          type: string
+          example: Apple
+        slug:
+          type: string
+          example: apple
+        usage_count:
+          type: integer
+          example: 1520
+
+    DiscountBadge:
+      type: object
+      required: [title, discount_type, discount_value, final_price, ends_at]
+      properties:
+        title:
+          type: string
+          example: Hot Sale Tech
+        discount_type:
+          type: string
+          enum: [PERCENTAGE, FIXED_AMOUNT]
+          example: PERCENTAGE
+        discount_value:
+          type: number
+          format: float
+          example: 10.00
+        final_price:
+          type: number
+          format: float
+          example: 3149.99
+        ends_at:
+          type: string
+          format: date-time
+
+    ProductSummary:
+      type: object
+      required: [public_id, name, category_id, base_price, final_price, stock_available, status, images]
+      properties:
+        public_id:
+          type: string
+          format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+        name:
+          type: string
+          example: MacBook Pro 16 M3 Max
+        category_id:
+          type: string
+          example: CAT-TECH-01
+        seller_id:
+          type: integer
+          format: int64
+          example: 501
+        base_price:
+          type: number
+          format: float
+          example: 3499.99
+        final_price:
+          type: number
+          format: float
+          example: 3149.99
+        active_discount:
+          $ref: '#/components/schemas/DiscountBadge'
+          nullable: true
+        stock_available:
+          type: integer
+          example: 14
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE, OUT_OF_STOCK]
+          example: ACTIVE
+        images:
+          type: array
+          items:
+            type: string
+            format: uri
+          example: ["https://cdn.tudominio.com/products/mbp16-1.webp"]
+        tags:
+          type: array
+          items:
+            type: string
+          example: ["Apple", "Laptop", "Pro", "M3"]
+
+    ProductDetail:
+      allOf:
+        - $ref: '#/components/schemas/ProductSummary'
+        - type: object
+          required: [attributes, created_at]
+          properties:
+            attributes:
+              type: object
+              additionalProperties: true
+              example:
+                RAM: "36GB"
+                Storage: "1TB SSD"
+                Color: "Space Black"
+                ScreenSize: "16.2 inches"
+            created_at:
+              type: string
+              format: date-time
+
+    AddCartItemRequest:
+      type: object
+      required: [product_public_id, quantity]
+      properties:
+        product_public_id:
+          type: string
+          format: uuid
+          example: 550e8400-e29b-41d4-a716-446655440000
+        quantity:
+          type: integer
+          minimum: 1
+          example: 1
+        selected_attributes:
+          type: object
+          additionalProperties:
+            type: string
+          nullable: true
+          example:
+            Color: "Space Black"
+
+    CartItemResponse:
+      type: object
+      required: [item_id, product_public_id, product_name, quantity, unit_price, final_unit_price, subtotal]
+      properties:
+        item_id:
+          type: string
+          example: ci_98a7b6c5
+        product_public_id:
+          type: string
+          format: uuid
+        product_name:
+          type: string
+        image:
+          type: string
+          format: uri
+          nullable: true
+        seller_id:
+          type: integer
+          format: int64
+        quantity:
+          type: integer
+        unit_price:
+          type: number
+          format: float
+        final_unit_price:
+          type: number
+          format: float
+        subtotal:
+          type: number
+          format: float
+        selected_attributes:
+          type: object
+          additionalProperties:
+            type: string
+          nullable: true
+
+    CartResponse:
+      type: object
+      required: [cart_public_id, items, subtotal, discount_total, estimated_total]
+      properties:
+        cart_public_id:
+          type: string
+          format: uuid
+          example: 123e4567-e89b-12d3-a456-426614174000
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItemResponse'
+        subtotal:
+          type: number
+          format: float
+        discount_total:
+          type: number
+          format: float
+        estimated_total:
+          type: number
+          format: float
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    SellerShippingQuote:
+      type: object
+      required: [seller_id, methods]
+      properties:
+        seller_id:
+          type: integer
+          format: int64
+          example: 501
+        methods:
+          type: array
+          items:
+            type: object
+            required: [shipping_method_id, name, carrier, estimated_days, cost]
+            properties:
+              shipping_method_id:
+                type: integer
+                format: int64
+                example: 1
+              name:
+                type: string
+                example: Envío Express
+              carrier:
+                type: string
+                example: DHL
+              estimated_days:
+                type: integer
+                example: 2
+              cost:
+                type: number
+                format: float
+                example: 149.00
+
+    CheckoutRequest:
+      type: object
+      required: [payment_method_id, shipping_address_id, seller_shipping_selections]
+      properties:
+        payment_method_id:
+          type: integer
+          format: int64
+          example: 7
+        shipping_address_id:
+          type: integer
+          format: int64
+          example: 12
+        seller_shipping_selections:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [seller_id, shipping_method_id]
+            properties:
+              seller_id:
+                type: integer
+                format: int64
+                example: 501
+              shipping_method_id:
+                type: integer
+                format: int64
+                example: 1
+
+    ShipmentResponse:
+      type: object
+      required: [id, seller_id, status, shipping_cost]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 901
+        seller_id:
+          type: integer
+          format: int64
+          example: 501
+        tracking_number:
+          type: string
+          nullable: true
+          example: 1Z999AA10123456784
+        carrier:
+          type: string
+          example: DHL
+        status:
+          type: string
+          enum: [PREPARING, SHIPPED, IN_TRANSIT, DELIVERED, CANCELLED]
+          example: PREPARING
+        shipping_cost:
+          type: number
+          format: float
+          example: 149.00
+        shipped_at:
+          type: string
+          format: date-time
+          nullable: true
+        estimated_delivered_at:
+          type: string
+          format: date-time
+          nullable: true
+        delivered_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    OrderResponse:
+      type: object
+      required: [order_id, status, subtotal, discount_total, shipping_total, total, created_at, items, shipments]
+      properties:
+        order_id:
+          type: integer
+          example: 4401
+        status:
+          type: string
+          enum: [PENDING_PAYMENT, PAID, PARTIALLY_SHIPPED, COMPLETED, CANCELLED]
+          example: PAID
+        subtotal:
+          type: number
+          format: float
+        discount_total:
+          type: number
+          format: float
+        shipping_total:
+          type: number
+          format: float
+        total:
+          type: number
+          format: float
+        created_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              order_item_id:
+                type: integer
+                format: int64
+              product_public_id:
+                type: string
+                format: uuid
+              product_name:
+                type: string
+              quantity:
+                type: integer
+              unit_price:
+                type: number
+                format: float
+              final_price:
+                type: number
+                format: float
+              selected_attributes:
+                type: object
+                additionalProperties:
+                  type: string
+                nullable: true
+        shipments:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShipmentResponse'
+
+    CreateSellerProductRequest:
+      type: object
+      required: [name, category_id, price, initial_stock, warehouse_id, images, attributes]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          example: Playera Algodón Estampada
+        category_id:
+          type: string
+          example: CAT-CLOTH-05
+        price:
+          type: number
+          format: float
+          minimum: 0.01
+          example: 25.00
+        initial_stock:
+          type: integer
+          minimum: 0
+          example: 100
+        warehouse_id:
+          type: integer
+          format: int64
+          example: 3
+        tags:
+          type: array
+          items:
+            type: string
+          example: ["Moda", "Ropa", "Algodon", "Verano"]
+        images:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uri
+          example: ["https://cdn.tudominio.com/products/playera-negra.webp"]
+        attributes:
+          type: object
+          additionalProperties: true
+          example:
+            SizeOptions: ["S", "M", "L", "XL"]
+            Color: "Negro"
+            Material: "100% Algodón Orgánico"
+            Gender: "Unisex"
+
+    CreateDiscountRequest:
+      type: object
+      required: [title, discount_type, discount_value, start_date, end_date]
+      properties:
+        title:
+          type: string
+          maxLength: 45
+          example: Promo Verano
+        discount_type:
+          type: string
+          enum: [PERCENTAGE, FIXED_AMOUNT]
+          example: PERCENTAGE
+        discount_value:
+          type: number
+          format: float
+          example: 15.00
+        start_date:
+          type: string
+          format: date-time
+        end_date:
+          type: string
+          format: date-time
+
+paths:
+  /auth/phone/send-code:
+    post:
+      tags: [Auth and Onboarding]
+      summary: Enviar código OTP por SMS o WhatsApp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendPhoneCodeRequest'
+      responses:
+        '200':
+          description: Código enviado exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Código de 5 dígitos enviado.
+                  expires_in_seconds:
+                    type: integer
+                    example: 300
+
+  /auth/phone/verify:
+    post:
+      tags: [Auth and Onboarding]
+      summary: Verificar código OTP e iniciar sesión stateless
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyPhoneCodeRequest'
+      responses:
+        '200':
+          description: Código válido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          description: Código incorrecto o expirado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/register:
+    post:
+      tags: [Auth and Onboarding]
+      summary: Completar registro de nuevo usuario y emitir JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterUserRequest'
+      responses:
+        '201':
+          description: Usuario creado y sesión registrada en DynamoDB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+
+  /auth/logout:
+    post:
+      tags: [Auth and Onboarding]
+      summary: Invalidar sesión actual en DynamoDB
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Sesión cerrada correctamente
+
+  /categories:
+    get:
+      tags: [Catalog and Discovery]
+      summary: Obtener árbol jerárquico de categorías
+      responses:
+        '200':
+          description: Árbol de categorías activas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CategoryNode'
+
+  /tags/trending:
+    get:
+      tags: [Catalog and Discovery]
+      summary: Obtener etiquetas más populares
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        '200':
+          description: Lista de tags ordenados por UsageCount
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TagItem'
+
+  /products:
+    get:
+      tags: [Catalog and Discovery]
+      summary: Buscar y filtrar productos del catálogo
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: category_id
+          in: query
+          schema:
+            type: string
+        - name: tag
+          in: query
+          schema:
+            type: string
+        - name: min_price
+          in: query
+          schema:
+            type: number
+        - name: max_price
+          in: query
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Listado paginado de productos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProductSummary'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+
+  /products/{public_id}:
+    get:
+      tags: [Catalog and Discovery]
+      summary: Obtener detalle completo de un producto
+      parameters:
+        - name: public_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Detalle consolidado con precio, descuentos, stock y atributos dinámicos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductDetail'
+        '404':
+          description: Producto no encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /users/me:
+    get:
+      tags: [User Profile and Addresses]
+      summary: Obtener perfil del usuario autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Perfil del usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+    patch:
+      tags: [User Profile and Addresses]
+      summary: Actualizar datos personales
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                first_name:
+                  type: string
+                last_name:
+                  type: string
+                birthday:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Perfil actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+
+  /users/me/addresses:
+    get:
+      tags: [User Profile and Addresses]
+      summary: Listar direcciones guardadas
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de direcciones
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AddressResponse'
+    post:
+      tags: [User Profile and Addresses]
+      summary: Registrar nueva dirección
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddressInput'
+      responses:
+        '201':
+          description: Dirección creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddressResponse'
+
+  /users/me/payment-methods:
+    get:
+      tags: [User Profile and Addresses]
+      summary: Listar métodos de pago tokenizados
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Métodos de pago del usuario
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PaymentMethodResponse'
+    post:
+      tags: [User Profile and Addresses]
+      summary: Guardar método de pago
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentMethodInput'
+      responses:
+        '201':
+          description: Método de pago registrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentMethodResponse'
+
+  /cart:
+    get:
+      tags: [Cart and Checkout]
+      summary: Obtener carrito activo del usuario
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Carrito activo con precios y descuentos actualizados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+
+  /cart/items:
+    post:
+      tags: [Cart and Checkout]
+      summary: Agregar producto o actualizar cantidad en el carrito
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddCartItemRequest'
+      responses:
+        '200':
+          description: Carrito actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+        '409':
+          description: Stock insuficiente en inventario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /cart/items/{item_id}:
+    delete:
+      tags: [Cart and Checkout]
+      summary: Eliminar ítem del carrito
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Carrito actualizado tras eliminación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+
+  /checkout/shipping-options:
+    get:
+      tags: [Cart and Checkout]
+      summary: Cotizar métodos de envío agrupados por vendedor en el carrito
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: address_id
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Opciones de envío disponibles por cada seller involucrado
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SellerShippingQuote'
+
+  /checkout:
+    post:
+      tags: [Cart and Checkout]
+      summary: Procesar pago y crear orden multi-seller
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutRequest'
+      responses:
+        '201':
+          description: Orden creada con desglose de envíos por vendedor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '409':
+          description: Conflicto de stock durante el cierre de compra
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /orders:
+    get:
+      tags: [Orders and Tracking]
+      summary: Historial de órdenes del comprador
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Listado paginado de órdenes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderResponse'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+
+  /orders/{order_id}:
+    get:
+      tags: [Orders and Tracking]
+      summary: Detalle de una orden y rastreo de sus envíos
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Detalle completo de la orden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+
+  /sellers/onboarding:
+    post:
+      tags: [Seller Center]
+      summary: Convertir cuenta de usuario en vendedor
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rfc]
+              properties:
+                rfc:
+                  type: string
+                  maxLength: 45
+                  example: MEGC950821ABC
+      responses:
+        '201':
+          description: Perfil de vendedor activado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  seller_id:
+                    type: integer
+                    format: int64
+                    example: 501
+                  rfc:
+                    type: string
+
+  /sellers/me/warehouses:
+    get:
+      tags: [Seller Center]
+      summary: Listar almacenes del vendedor
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Almacenes registrados
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                      format: int64
+                    name:
+                      type: string
+                    address_id:
+                      type: integer
+                      format: int64
+    post:
+      tags: [Seller Center]
+      summary: Crear almacén asociado a una dirección existente
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, address_id]
+              properties:
+                name:
+                  type: string
+                  example: Bodega Central Cuernavaca
+                address_id:
+                  type: integer
+                  format: int64
+                  example: 12
+      responses:
+        '201':
+          description: Almacén creado
+
+  /sellers/me/products:
+    post:
+      tags: [Seller Center]
+      summary: Publicar producto nuevo
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSellerProductRequest'
+      responses:
+        '201':
+          description: Producto publicado y sincronizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductDetail'
+
+  /sellers/me/products/{public_id}/price:
+    patch:
+      tags: [Seller Center]
+      summary: Actualizar precio e insertar registro en product_revisions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: public_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [price]
+              properties:
+                price:
+                  type: number
+                  format: float
+                  minimum: 0.01
+                  example: 2999.99
+      responses:
+        '200':
+          description: Precio actualizado y revisión histórica registrada
+
+  /sellers/me/products/{public_id}/discounts:
+    post:
+      tags: [Seller Center]
+      summary: Crear descuento programado para un producto
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: public_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDiscountRequest'
+      responses:
+        '201':
+          description: Descuento creado
+
+  /sellers/me/shipments:
+    get:
+      tags: [Seller Center]
+      summary: Listar envíos pendientes o históricos del vendedor
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de envíos asignados al seller
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ShipmentResponse'
+
+  /sellers/me/shipments/{shipment_id}:
+    patch:
+      tags: [Seller Center]
+      summary: Actualizar guía de rastreo y estado de envío
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: shipment_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tracking_number:
+                  type: string
+                  example: 1Z999AA10123456784
+                status:
+                  type: string
+                  enum: [PREPARING, SHIPPED, IN_TRANSIT, DELIVERED, CANCELLED]
+                  example: SHIPPED
+      responses:
+        '200':
+          description: Envío actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShipmentResponse'

@@ -1,6 +1,7 @@
 import json
 import uuid
-from shared.db_mysql import get_connection
+from shared.db_mysql import get_connection as get_mysql_connection
+from shared.db_postgres import get_connection as get_pg_connection
 from shared.db_dynamo import get_table
 from shared.jwt_auth import require_auth
 from shared.http_responses import response, error_response, parse_body, get_path_param
@@ -33,7 +34,7 @@ def _get_or_create_active_cart(cur, user_id: int) -> dict:
         """
         SELECT c.id, c.public_id, c.updated_at
         FROM carts c
-        LEFT JOIN `order` o ON o.carts_id = c.id
+        LEFT JOIN orders o ON o.carts_id = c.id
         WHERE c.users_id = %s AND o.carts_id IS NULL
         ORDER BY c.id DESC LIMIT 1
         """,
@@ -43,16 +44,16 @@ def _get_or_create_active_cart(cur, user_id: int) -> dict:
     if cart:
         return cart
 
-    new_uuid = uuid.uuid4().bytes
+    new_uuid = str(uuid.uuid4())
     cur.execute(
-        "INSERT INTO carts (public_id, created_at, users_id) VALUES (%s, NOW(), %s)",
+        "INSERT INTO carts (public_id, created_at, users_id) VALUES (%s, NOW(), %s) RETURNING id",
         (new_uuid, user_id),
     )
-    return {"id": cur.lastrowid, "public_id": new_uuid, "updated_at": None}
+    return {"id": cur.fetchone()["id"], "public_id": new_uuid, "updated_at": None}
 
 
 def handle_get_cart(user_id: int):
-    conn_comm = get_connection("db_commerce")
+    conn_comm = get_pg_connection("db_commerce")
     with conn_comm.cursor() as cur:
         cart = _get_or_create_active_cart(cur, user_id)
         cur.execute(
@@ -64,7 +65,7 @@ def handle_get_cart(user_id: int):
 
     if not raw_items:
         return response(200, {
-            "cart_public_id": str(uuid.UUID(bytes=cart["public_id"])),
+            "cart_public_id": str(cart["public_id"]),
             "items": [],
             "subtotal": 0.0,
             "discount_total": 0.0,
@@ -75,7 +76,7 @@ def handle_get_cart(user_id: int):
     prod_ids = list({r["products_id"] for r in raw_items})
     placeholders = ",".join(["%s"] * len(prod_ids))
 
-    conn_cat = get_connection("db_catalog")
+    conn_cat = get_mysql_connection("db_catalog")
     with conn_cat.cursor() as cur:
         cur.execute(
             f"SELECT id, public_id, name, sellers_id, price FROM products WHERE id IN ({placeholders})",
@@ -141,7 +142,7 @@ def handle_get_cart(user_id: int):
         })
 
     return response(200, {
-        "cart_public_id": str(uuid.UUID(bytes=cart["public_id"])),
+        "cart_public_id": str(cart["public_id"]),
         "items": items_out,
         "subtotal": round(subtotal, 2),
         "discount_total": round(discount_total, 2),
@@ -160,7 +161,7 @@ def handle_upsert_cart_item(user_id: int, event: dict):
         raise ValueError("product_public_id y quantity (>= 1) son obligatorios.")
 
     uuid_bytes = uuid.UUID(pub_id).bytes
-    conn_cat = get_connection("db_catalog")
+    conn_cat = get_mysql_connection("db_catalog")
     with conn_cat.cursor() as cur:
         cur.execute(
             """
@@ -180,14 +181,14 @@ def handle_upsert_cart_item(user_id: int, event: dict):
 
     attrs_json = json.dumps(selected_attributes, sort_keys=True) if selected_attributes else None
 
-    conn_comm = get_connection("db_commerce")
+    conn_comm = get_pg_connection("db_commerce")
     with conn_comm.cursor() as cur:
         cart = _get_or_create_active_cart(cur, user_id)
         cur.execute(
             """
             SELECT id FROM cart_items
             WHERE carts_id = %s AND products_id = %s
-              AND (selected_attributes <=> %s)
+              AND (selected_attributes IS NOT DISTINCT FROM %s)
             """,
             (cart["id"], prod["id"], attrs_json),
         )
@@ -213,7 +214,7 @@ def handle_upsert_cart_item(user_id: int, event: dict):
 
 
 def handle_delete_cart_item(user_id: int, item_id: str):
-    conn_comm = get_connection("db_commerce")
+    conn_comm = get_pg_connection("db_commerce")
     with conn_comm.cursor() as cur:
         cart = _get_or_create_active_cart(cur, user_id)
         cur.execute(

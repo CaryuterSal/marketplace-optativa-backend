@@ -1,7 +1,7 @@
 import random
 import uuid
 from datetime import datetime, timezone
-from shared.db_mysql import get_connection
+from shared.db_postgres import get_connection
 from shared.db_dynamo import get_table
 from shared.jwt_auth import (
     issue_jwt,
@@ -10,6 +10,7 @@ from shared.jwt_auth import (
     require_auth,
 )
 from shared.http_responses import response, error_response, parse_body
+from shared.notifications import send_sms
 
 
 def lambda_handler(event, context):
@@ -48,8 +49,8 @@ def handle_send_code(event):
         cur.execute("SELECT id FROM country WHERE code = %s", (country_code,))
         country = cur.fetchone()
         if not country:
-            cur.execute("INSERT INTO country (code) VALUES (%s)", (country_code,))
-            country_id = cur.lastrowid
+            cur.execute("INSERT INTO country (code) VALUES (%s) RETURNING id", (country_code,))
+            country_id = cur.fetchone()["id"]
         else:
             country_id = country["id"]
 
@@ -57,7 +58,7 @@ def handle_send_code(event):
             """
             INSERT INTO phone_numbers (rest_number, country_id, validated_at)
             VALUES (%s, %s, NULL)
-            ON DUPLICATE KEY UPDATE rest_number = VALUES(rest_number)
+            ON CONFLICT (rest_number, country_id) DO NOTHING
             """,
             (phone_number, country_id),
         )
@@ -69,6 +70,12 @@ def handle_send_code(event):
             (code, country_code, phone_number),
         )
     conn.commit()
+
+    send_sms(
+        country_code,
+        phone_number,
+        f"Tu codigo de verificacion de Marketplace es: {code}. Expira en 5 minutos.",
+    )
 
     return response(200, {
         "message": "Código de 5 dígitos enviado.",
@@ -101,9 +108,11 @@ def handle_verify_code(event):
         cur.execute(
             """
             UPDATE phone_numbers pn
-            JOIN country c ON pn.country_id = c.id
-            SET pn.validated_at = NOW()
-            WHERE c.code = %s AND pn.rest_number = %s
+            SET validated_at = NOW()
+            FROM country c
+            WHERE pn.country_id = c.id
+              AND c.code = %s
+              AND pn.rest_number = %s
             """,
             (country_code, phone_number),
         )
@@ -171,10 +180,11 @@ def handle_register(event):
             INSERT INTO users (public_id, first_name, last_name, birthday, created_at,
                                phone_numbers_country_code, phone_numbers_rest_number)
             VALUES (%s, %s, %s, %s, NOW(), %s, %s)
+            RETURNING id
             """,
             (public_id, first_name, last_name, birthday, country_code, phone_number),
         )
-        user_id = cur.lastrowid
+        user_id = cur.fetchone()["id"]
         cur.execute("SELECT * FROM users WHERE id = %s", (user_id,))
         user = cur.fetchone()
     conn.commit()

@@ -1,6 +1,6 @@
 import json
 from collections import defaultdict
-from shared.db_mysql import get_connection
+from shared.db_postgres import get_connection
 
 
 def lambda_handler(event, context):
@@ -37,10 +37,11 @@ def lambda_handler(event, context):
                             shipping_methods_id, sellers_id, address_id
                         )
                         VALUES ('', %s, 'PREPARING', %s, %s, %s, %s)
+                        RETURNING id
                         """,
                         (first["shipping_cost"], order_id, first["shipping_method_id"], seller_id, address_id),
                     )
-                    shipment_id = cur.lastrowid
+                    shipment_id = cur.fetchone()["id"]
 
                     for it in items:
                         cur.execute(

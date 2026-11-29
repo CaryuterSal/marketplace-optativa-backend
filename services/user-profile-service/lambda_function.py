@@ -1,4 +1,4 @@
-from shared.db_mysql import get_connection
+from shared.db_postgres import get_connection
 from shared.jwt_auth import require_auth
 from shared.http_responses import response, error_response, parse_body
 
@@ -92,7 +92,7 @@ def handle_list_addresses(user_id: int):
             """
             SELECT a.id, c.code AS country_code, pc.code AS postal_code,
                    a.state, a.city, a.street, a.ext_num, a.int_num, a.comments,
-                   ST_Y(a.geo_point) AS lat, ST_X(a.geo_point) AS lng
+                   (a.geo_point)[1] AS lat, (a.geo_point)[0] AS lng
             FROM address a
             JOIN postal_codes pc ON a.postal_codes_id = pc.id
             JOIN country c ON pc.country_id = c.id
@@ -137,8 +137,8 @@ def handle_create_address(user_id: int, event: dict):
         cur.execute("SELECT id FROM country WHERE code = %s", (country_code,))
         country = cur.fetchone()
         if not country:
-            cur.execute("INSERT INTO country (code) VALUES (%s)", (country_code,))
-            country_id = cur.lastrowid
+            cur.execute("INSERT INTO country (code) VALUES (%s) RETURNING id", (country_code,))
+            country_id = cur.fetchone()["id"]
         else:
             country_id = country["id"]
 
@@ -149,24 +149,25 @@ def handle_create_address(user_id: int, event: dict):
         pc = cur.fetchone()
         if not pc:
             cur.execute(
-                "INSERT INTO postal_codes (code, country_id) VALUES (%s, %s)",
+                "INSERT INTO postal_codes (code, country_id) VALUES (%s, %s) RETURNING id",
                 (postal_code, country_id),
             )
-            pc_id = cur.lastrowid
+            pc_id = cur.fetchone()["id"]
         else:
             pc_id = pc["id"]
 
         if coords and coords.get("lat") is not None and coords.get("lng") is not None:
-            wkt = f"POINT({float(coords['lng'])} {float(coords['lat'])})"
             cur.execute(
                 """
                 INSERT INTO address (state, city, street, ext_num, int_num, comments,
                                      postal_codes_id, users_id, geo_point)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, ST_GeomFromText(%s))
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, point(%s, %s))
+                RETURNING id
                 """,
                 (
                     body["state"], body["city"], body["street"], body["ext_num"],
-                    body.get("int_num"), body.get("comments"), pc_id, user_id, wkt,
+                    body.get("int_num"), body.get("comments"), pc_id, user_id,
+                    float(coords["lng"]), float(coords["lat"]),
                 ),
             )
         else:
@@ -175,13 +176,14 @@ def handle_create_address(user_id: int, event: dict):
                 INSERT INTO address (state, city, street, ext_num, int_num, comments,
                                      postal_codes_id, users_id, geo_point)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL)
+                RETURNING id
                 """,
                 (
                     body["state"], body["city"], body["street"], body["ext_num"],
                     body.get("int_num"), body.get("comments"), pc_id, user_id,
                 ),
             )
-        addr_id = cur.lastrowid
+        addr_id = cur.fetchone()["id"]
     conn.commit()
 
     return response(201, {

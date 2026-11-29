@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timezone
-from shared.db_mysql import get_connection
+from shared.db_mysql import get_connection as get_mysql_connection
+from shared.db_postgres import get_connection as get_pg_connection
 from shared.jwt_auth import require_auth
 from shared.event_bus import publish_event
 from shared.http_responses import response, error_response, parse_body, get_path_param
@@ -37,7 +38,7 @@ def lambda_handler(event, context):
 
 
 def _get_seller_id(user_id: int) -> int:
-    conn = get_connection("db_commerce")
+    conn = get_pg_connection("db_commerce")
     with conn.cursor() as cur:
         cur.execute("SELECT id FROM sellers WHERE users_id = %s", (user_id,))
         row = cur.fetchone()
@@ -52,22 +53,22 @@ def handle_seller_onboarding(user_id: int, event: dict):
     if not rfc:
         raise ValueError("El campo 'rfc' es obligatorio.")
 
-    conn = get_connection("db_commerce")
+    conn = get_pg_connection("db_commerce")
     with conn.cursor() as cur:
         cur.execute("SELECT id, rfc FROM sellers WHERE users_id = %s", (user_id,))
         existing = cur.fetchone()
         if existing:
             return response(200, {"seller_id": existing["id"], "rfc": existing["rfc"]})
 
-        cur.execute("INSERT INTO sellers (rfc, users_id) VALUES (%s, %s)", (rfc, user_id))
-        seller_id = cur.lastrowid
+        cur.execute("INSERT INTO sellers (rfc, users_id) VALUES (%s, %s) RETURNING id", (rfc, user_id))
+        seller_id = cur.fetchone()["id"]
     conn.commit()
     return response(201, {"seller_id": seller_id, "rfc": rfc})
 
 
 def handle_list_warehouses(user_id: int):
     _get_seller_id(user_id)
-    conn_comm = get_connection("db_commerce")
+    conn_comm = get_pg_connection("db_commerce")
     with conn_comm.cursor() as cur:
         cur.execute("SELECT id FROM address WHERE users_id = %s", (user_id,))
         addr_ids = [r["id"] for r in cur.fetchall()]
@@ -76,7 +77,7 @@ def handle_list_warehouses(user_id: int):
         return response(200, [])
 
     placeholders = ",".join(["%s"] * len(addr_ids))
-    conn_cat = get_connection("db_catalog")
+    conn_cat = get_mysql_connection("db_catalog")
     with conn_cat.cursor() as cur:
         cur.execute(
             f"SELECT id, name, address_id FROM warehouses WHERE address_id IN ({placeholders})",
@@ -94,13 +95,13 @@ def handle_create_warehouse(user_id: int, event: dict):
     if not name or not address_id:
         raise ValueError("name y address_id son obligatorios.")
 
-    conn_comm = get_connection("db_commerce")
+    conn_comm = get_pg_connection("db_commerce")
     with conn_comm.cursor() as cur:
         cur.execute("SELECT id FROM address WHERE id = %s AND users_id = %s", (address_id, user_id))
         if not cur.fetchone():
             raise ValueError("address_id no pertenece al usuario.")
 
-    conn_cat = get_connection("db_catalog")
+    conn_cat = get_mysql_connection("db_catalog")
     with conn_cat.cursor() as cur:
         cur.execute(
             "INSERT INTO warehouses (address_id, name) VALUES (%s, %s)",
@@ -125,7 +126,7 @@ def handle_create_product(user_id: int, event: dict):
     stock = int(body["initial_stock"])
     now_iso = datetime.now(timezone.utc).isoformat()
 
-    conn_cat = get_connection("db_catalog")
+    conn_cat = get_mysql_connection("db_catalog")
     with conn_cat.cursor() as cur:
         cur.execute("SELECT id FROM categories LIMIT 1")
         cat_row = cur.fetchone()
@@ -197,7 +198,7 @@ def handle_update_price(user_id: int, public_id: str, event: dict):
         raise ValueError("price debe ser mayor a 0.")
 
     uuid_bytes = uuid.UUID(public_id).bytes
-    conn_cat = get_connection("db_catalog")
+    conn_cat = get_mysql_connection("db_catalog")
     with conn_cat.cursor() as cur:
         cur.execute(
             "SELECT id FROM products WHERE public_id = %s AND sellers_id = %s AND deleted_at IS NULL",
@@ -235,7 +236,7 @@ def handle_create_discount(user_id: int, public_id: str, event: dict):
             raise ValueError(f"El campo '{req}' es obligatorio.")
 
     uuid_bytes = uuid.UUID(public_id).bytes
-    conn_cat = get_connection("db_catalog")
+    conn_cat = get_mysql_connection("db_catalog")
     with conn_cat.cursor() as cur:
         cur.execute(
             "SELECT id FROM products WHERE public_id = %s AND sellers_id = %s AND deleted_at IS NULL",

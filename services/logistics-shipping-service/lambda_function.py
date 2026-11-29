@@ -1,4 +1,5 @@
-from shared.db_mysql import get_connection
+from shared.db_mysql import get_connection as get_mysql_connection
+from shared.db_postgres import get_connection as get_pg_connection
 from shared.jwt_auth import require_auth
 from shared.event_bus import publish_event
 from shared.http_responses import response, error_response, parse_body, get_path_param, get_query_param
@@ -31,7 +32,7 @@ def handle_shipping_options(user_id: int, event: dict):
     if not address_id:
         raise ValueError("El parámetro query 'address_id' es obligatorio.")
 
-    conn_comm = get_connection("db_commerce")
+    conn_comm = get_pg_connection("db_commerce")
     with conn_comm.cursor() as cur:
         cur.execute("SELECT id FROM address WHERE id = %s AND users_id = %s", (address_id, user_id))
         if not cur.fetchone():
@@ -42,7 +43,7 @@ def handle_shipping_options(user_id: int, event: dict):
             SELECT ci.products_id
             FROM carts c
             JOIN cart_items ci ON ci.carts_id = c.id
-            LEFT JOIN `order` o ON o.carts_id = c.id
+            LEFT JOIN orders o ON o.carts_id = c.id
             WHERE c.users_id = %s AND o.carts_id IS NULL
             """,
             (user_id,),
@@ -55,7 +56,7 @@ def handle_shipping_options(user_id: int, event: dict):
         methods = cur.fetchall()
 
     placeholders = ",".join(["%s"] * len(prod_ids))
-    conn_cat = get_connection("db_catalog")
+    conn_cat = get_mysql_connection("db_catalog")
     with conn_cat.cursor() as cur_cat:
         cur_cat.execute(
             f"SELECT DISTINCT sellers_id FROM products WHERE id IN ({placeholders})",
@@ -90,7 +91,7 @@ def _get_seller_id(cur, user_id: int) -> int:
 
 
 def handle_seller_list_shipments(user_id: int):
-    conn = get_connection("db_commerce")
+    conn = get_pg_connection("db_commerce")
     with conn.cursor() as cur:
         seller_id = _get_seller_id(cur, user_id)
         cur.execute(
@@ -117,7 +118,7 @@ def handle_seller_update_shipment(user_id: int, shipment_id: int, event: dict):
     tracking_number = body.get("tracking_number")
     status = body.get("status")
 
-    conn = get_connection("db_commerce")
+    conn = get_pg_connection("db_commerce")
     with conn.cursor() as cur:
         seller_id = _get_seller_id(cur, user_id)
         cur.execute(
