@@ -181,6 +181,7 @@ def handle_checkout(user_id: int, event: dict):
                         "product_id": ci["products_id"],
                         "seller_id": seller_id,
                         "quantity": int(ci["quantity"]),
+                        "final_price": entry["final_price"],
                         "shipping_method_id": sm["id"],
                         "shipping_cost": float(sm["base_cost"]),
                     })

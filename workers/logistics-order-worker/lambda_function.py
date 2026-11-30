@@ -1,6 +1,9 @@
 import json
 from collections import defaultdict
+from datetime import datetime, timezone
+from decimal import Decimal
 from shared.db_postgres import get_connection
+from shared.db_dynamo import get_table
 
 
 def lambda_handler(event, context):
@@ -49,6 +52,26 @@ def lambda_handler(event, context):
                             (it["quantity"], shipment_id, it["order_item_id"]),
                         )
             conn_comm.commit()
+
+            metrics_table = get_table("DYNAMO_SELLER_METRICS_TABLE", "SellerMetrics")
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for seller_id, items in by_seller.items():
+                units = sum(int(it.get("quantity", 0)) for it in items)
+                revenue = sum(Decimal(str(it.get("final_price", 0))) for it in items)
+                metrics_table.update_item(
+                    Key={"SellerID": f"SELL-{seller_id}"},
+                    UpdateExpression=(
+                        "SET UpdatedAt = :now "
+                        "ADD TotalOrders :one, TotalUnitsSold :units, "
+                        "TotalRevenue :rev, ShipmentsPreparing :one"
+                    ),
+                    ExpressionAttributeValues={
+                        ":now": now_iso,
+                        ":one": 1,
+                        ":units": units,
+                        ":rev": revenue,
+                    },
+                )
         except Exception:
             conn_comm.rollback()
             raise

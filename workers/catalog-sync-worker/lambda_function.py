@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from decimal import Decimal
 from shared.db_dynamo import get_table
 
@@ -6,10 +7,12 @@ from shared.db_dynamo import get_table
 def lambda_handler(event, context):
     """
     Consumidor SQS suscrito al evento 'ProductUpserted'.
-    Sincroniza DynamoDB `Products` y actualiza `UsageCount` en `Tags`.
+    Sincroniza DynamoDB `Products`, actualiza `UsageCount` en `Tags`
+    e incrementa `TotalProducts` en `SellerMetrics`.
     """
     products_table = get_table("DYNAMO_PRODUCTS_TABLE", "Products")
     tags_table = get_table("DYNAMO_TAGS_TABLE", "Tags")
+    metrics_table = get_table("DYNAMO_SELLER_METRICS_TABLE", "SellerMetrics")
 
     for record in event.get("Records", []):
         sqs_body = json.loads(record["body"])
@@ -45,6 +48,15 @@ def lambda_handler(event, context):
                         ":inc": 1,
                     },
                 )
+
+            metrics_table.update_item(
+                Key={"SellerID": f"SELL-{data['seller_id']}"},
+                UpdateExpression="SET UpdatedAt = :now ADD TotalProducts :inc",
+                ExpressionAttributeValues={
+                    ":now": datetime.now(timezone.utc).isoformat(),
+                    ":inc": 1,
+                },
+            )
 
         elif action == "PRICE_UPDATED":
             products_table.update_item(

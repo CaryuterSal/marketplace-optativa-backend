@@ -57,8 +57,13 @@ class _InMemoryTable:
         item = self.items.setdefault(k, {self.key_name: k})
         if ":p" in ExpressionAttributeValues:
             item["Price"] = ExpressionAttributeValues[":p"]
-        if ":inc" in ExpressionAttributeValues:
-            item["UsageCount"] = item.get("UsageCount", 0) + ExpressionAttributeValues[":inc"]
+        if ":now" in ExpressionAttributeValues:
+            item["UpdatedAt"] = ExpressionAttributeValues[":now"]
+        if " ADD " in f" {UpdateExpression} ":
+            add_part = UpdateExpression.split(" ADD ", 1)[1]
+            for pair in add_part.split(","):
+                attr, val_key = pair.strip().split()
+                item[attr] = item.get(attr, 0) + ExpressionAttributeValues[val_key]
 
 
 class TestMarketplaceE2E(unittest.TestCase):
@@ -72,6 +77,7 @@ class TestMarketplaceE2E(unittest.TestCase):
             "Products": _InMemoryTable("ProductID"),
             "Categories": _InMemoryTable("CategoryID"),
             "Tags": _InMemoryTable("TagID"),
+            "SellerMetrics": _InMemoryTable("SellerID"),
         }
         cls.published_events: list[dict] = []
 
@@ -298,7 +304,7 @@ class TestMarketplaceE2E(unittest.TestCase):
             None,
         )
 
-        # 12. Verificar orden finalizada
+        # 12. Verificar orden finalizada y métricas del seller en DynamoDB
         status, final_order = self._call(
             self.checkout_svc, "GET", f"/orders/{order_id}",
             token=token, path_params={"order_id": str(order_id)},
@@ -306,6 +312,14 @@ class TestMarketplaceE2E(unittest.TestCase):
         self.assertEqual(status, 200, final_order)
         self.assertEqual(final_order["status"], "COMPLETED")
         self.assertEqual(final_order["shipments"][0]["tracking_number"], "TRK-E2E-123")
+
+        status, metrics = self._call(self.seller_svc, "GET", "/sellers/me/metrics", token=token)
+        self.assertEqual(status, 200, metrics)
+        self.assertEqual(metrics["total_products"], 1)
+        self.assertEqual(metrics["total_orders"], 1)
+        self.assertEqual(metrics["total_units_sold"], 2)
+        self.assertEqual(metrics["total_revenue"], 3000.0)
+        self.assertEqual(metrics["shipments"]["delivered"], 1)
 
 
 if __name__ == "__main__":

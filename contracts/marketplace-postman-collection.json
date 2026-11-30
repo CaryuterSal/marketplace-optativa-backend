@@ -1,0 +1,522 @@
+{
+  "info": {
+    "_postman_id": "a7e9e3b9-2e92-44d3-8294-49e918669e31",
+    "name": "Marketplace Optativa Backend API",
+    "description": "Colección Postman v2.1 generada a partir de los endpoints de Marketplace Backend (API Gateway + AWS Lambda).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://tu-api-id.execute-api.us-east-1.amazonaws.com" },
+    { "key": "access_token", "value": "" },
+    { "key": "onboarding_token", "value": "" },
+    { "key": "address_id", "value": "1" },
+    { "key": "payment_method_id", "value": "1" },
+    { "key": "seller_id", "value": "1" },
+    { "key": "warehouse_id", "value": "1" },
+    { "key": "product_public_id", "value": "" },
+    { "key": "cart_item_id", "value": "" },
+    { "key": "shipping_method_id", "value": "1" },
+    { "key": "order_id", "value": "1" },
+    { "key": "shipment_id", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "1. Auth",
+      "item": [
+        {
+          "name": "Send OTP Code",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"MX\",\n  \"phone_number\": \"5512345678\"\n}"
+            },
+            "url": "{{base_url}}/auth/phone/send-code"
+          }
+        },
+        {
+          "name": "Verify OTP Code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.access_token) pm.collectionVariables.set('access_token', json.access_token);",
+                  "if (json.onboarding_token) pm.collectionVariables.set('onboarding_token', json.onboarding_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"MX\",\n  \"phone_number\": \"5512345678\",\n  \"code\": \"12345\"\n}"
+            },
+            "url": "{{base_url}}/auth/phone/verify"
+          }
+        },
+        {
+          "name": "Register User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.access_token) pm.collectionVariables.set('access_token', json.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"onboarding_token\": \"{{onboarding_token}}\",\n  \"first_name\": \"Ana\",\n  \"last_name\": \"López\",\n  \"birthday\": \"1995-05-10\"\n}"
+            },
+            "url": "{{base_url}}/auth/register"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Catalog (Public)",
+      "item": [
+        {
+          "name": "List Categories",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{base_url}}/categories"
+          }
+        },
+        {
+          "name": "Trending Tags",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{base_url}}/tags/trending"
+          }
+        },
+        {
+          "name": "List Products",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/products?page=1&limit=20",
+              "host": ["{{base_url}}"],
+              "path": ["products"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" },
+                { "key": "q", "value": "", "disabled": true },
+                { "key": "category_id", "value": "", "disabled": true },
+                { "key": "tag", "value": "", "disabled": true },
+                { "key": "min_price", "value": "", "disabled": true },
+                { "key": "max_price", "value": "", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Product Detail",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{base_url}}/products/{{product_public_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. User Profile & Addresses",
+      "item": [
+        {
+          "name": "Get My Profile",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/users/me"
+          }
+        },
+        {
+          "name": "Update My Profile",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Ana María\",\n  \"last_name\": \"López\",\n  \"birthday\": \"1995-05-10\"\n}"
+            },
+            "url": "{{base_url}}/users/me"
+          }
+        },
+        {
+          "name": "List My Addresses",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/users/me/addresses"
+          }
+        },
+        {
+          "name": "Create Address",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.id) pm.collectionVariables.set('address_id', String(json.id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"MX\",\n  \"postal_code\": \"06700\",\n  \"state\": \"CDMX\",\n  \"city\": \"Cuauhtémoc\",\n  \"street\": \"Av. Álvaro Obregón\",\n  \"ext_num\": \"120\",\n  \"int_num\": \"4B\",\n  \"comments\": \"Portón negro\",\n  \"coordinates\": {\n    \"lat\": 19.417,\n    \"lng\": -99.162\n  }\n}"
+            },
+            "url": "{{base_url}}/users/me/addresses"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Payment Methods",
+      "item": [
+        {
+          "name": "List Payment Methods",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/users/me/payment-methods"
+          }
+        },
+        {
+          "name": "Create Payment Method",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.id) pm.collectionVariables.set('payment_method_id', String(json.id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"STRIPE\",\n  \"payment_type\": \"CREDIT_CARD\",\n  \"provider_token\": \"tok_visa_test\",\n  \"card_brand\": \"VISA\",\n  \"card_last_four\": \"4242\",\n  \"exp_month\": 12,\n  \"exp_year\": 2030,\n  \"is_default\": true,\n  \"billing_address_id\": {{address_id}}\n}"
+            },
+            "url": "{{base_url}}/users/me/payment-methods"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Seller Catalog",
+      "item": [
+        {
+          "name": "Seller Onboarding",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.seller_id) pm.collectionVariables.set('seller_id', String(json.seller_id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rfc\": \"LOPA950510ABC\"\n}"
+            },
+            "url": "{{base_url}}/sellers/onboarding"
+          }
+        },
+        {
+          "name": "List Seller Warehouses",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/sellers/me/warehouses"
+          }
+        },
+        {
+          "name": "Create Warehouse",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.id) pm.collectionVariables.set('warehouse_id', String(json.id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Bodega Centro\",\n  \"address_id\": {{address_id}}\n}"
+            },
+            "url": "{{base_url}}/sellers/me/warehouses"
+          }
+        },
+        {
+          "name": "Create Product",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.public_id) pm.collectionVariables.set('product_public_id', json.public_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Teclado Mecánico RGB\",\n  \"category_id\": \"CAT-TECH\",\n  \"price\": 1500.00,\n  \"initial_stock\": 10,\n  \"warehouse_id\": {{warehouse_id}},\n  \"images\": [\"https://example.com/teclado.jpg\"],\n  \"tags\": [\"gaming\", \"teclados\"],\n  \"attributes\": {\n    \"switch\": \"red\",\n    \"color\": \"negro\"\n  }\n}"
+            },
+            "url": "{{base_url}}/sellers/me/products"
+          }
+        },
+        {
+          "name": "Update Product Price",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 1399.00\n}"
+            },
+            "url": "{{base_url}}/sellers/me/products/{{product_public_id}}/price"
+          }
+        },
+        {
+          "name": "Create Product Discount",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Promo Buen Fin\",\n  \"discount_type\": \"PERCENTAGE\",\n  \"discount_value\": 15,\n  \"start_date\": \"2026-11-01 00:00:00\",\n  \"end_date\": \"2026-12-31 23:59:59\"\n}"
+            },
+            "url": "{{base_url}}/sellers/me/products/{{product_public_id}}/discounts"
+          }
+        },
+        {
+          "name": "Get Seller Metrics",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/sellers/me/metrics"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Cart",
+      "item": [
+        {
+          "name": "Get Cart",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/cart"
+          }
+        },
+        {
+          "name": "Add / Update Cart Item",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.items && json.items.length > 0) pm.collectionVariables.set('cart_item_id', json.items[0].item_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_public_id\": \"{{product_public_id}}\",\n  \"quantity\": 2,\n  \"selected_attributes\": {\n    \"switch\": \"red\"\n  }\n}"
+            },
+            "url": "{{base_url}}/cart/items"
+          }
+        },
+        {
+          "name": "Delete Cart Item",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/cart/items/{{cart_item_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Checkout & Orders",
+      "item": [
+        {
+          "name": "Get Shipping Options",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (Array.isArray(json) && json.length > 0 && json[0].methods && json[0].methods.length > 0) {",
+                  "  pm.collectionVariables.set('shipping_method_id', String(json[0].methods[0].shipping_method_id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/checkout/shipping-options?address_id={{address_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["checkout", "shipping-options"],
+              "query": [{ "key": "address_id", "value": "{{address_id}}" }]
+            }
+          }
+        },
+        {
+          "name": "Checkout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.order_id) pm.collectionVariables.set('order_id', String(json.order_id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payment_method_id\": {{payment_method_id}},\n  \"shipping_address_id\": {{address_id}},\n  \"seller_shipping_selections\": [\n    {\n      \"seller_id\": {{seller_id}},\n      \"shipping_method_id\": {{shipping_method_id}}\n    }\n  ]\n}"
+            },
+            "url": "{{base_url}}/checkout"
+          }
+        },
+        {
+          "name": "List My Orders",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/orders?page=1&limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["orders"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Order Detail",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/orders/{{order_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Logistics & Shipments",
+      "item": [
+        {
+          "name": "List Seller Shipments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (Array.isArray(json) && json.length > 0) pm.collectionVariables.set('shipment_id', String(json[0].id));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/sellers/me/shipments"
+          }
+        },
+        {
+          "name": "Update Shipment",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tracking_number\": \"TRK-123456789\",\n  \"status\": \"SHIPPED\"\n}"
+            },
+            "url": "{{base_url}}/sellers/me/shipments/{{shipment_id}}"
+          }
+        }
+      ]
+    }
+  ]
+}

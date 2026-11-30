@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from shared.db_mysql import get_connection as get_mysql_connection
 from shared.db_postgres import get_connection as get_pg_connection
+from shared.db_dynamo import get_table
 from shared.jwt_auth import require_auth
 from shared.event_bus import publish_event
 from shared.http_responses import response, error_response, parse_body, get_path_param
@@ -28,6 +29,8 @@ def lambda_handler(event, context):
         if method == "POST" and path.endswith("/discounts"):
             public_id = get_path_param(event, "public_id") or path.split("/")[-2]
             return handle_create_discount(auth["user_id"], public_id, event)
+        if method == "GET" and path.endswith("/sellers/me/metrics"):
+            return handle_get_metrics(auth["user_id"])
         return error_response(404, "ROUTE_NOT_FOUND", f"Ruta no soportada: {method} {path}")
     except PermissionError as e:
         return error_response(401, "UNAUTHORIZED", str(e))
@@ -262,3 +265,23 @@ def handle_create_discount(user_id: int, public_id: str, event: dict):
         disc_id = cur.lastrowid
     conn_cat.commit()
     return response(201, {"discount_id": disc_id, "product_public_id": public_id})
+
+
+def handle_get_metrics(user_id: int):
+    seller_id = _get_seller_id(user_id)
+    table = get_table("DYNAMO_SELLER_METRICS_TABLE", "SellerMetrics")
+    item = table.get_item(Key={"SellerID": f"SELL-{seller_id}"}).get("Item", {})
+
+    return response(200, {
+        "seller_id": seller_id,
+        "total_products": int(item.get("TotalProducts", 0)),
+        "total_orders": int(item.get("TotalOrders", 0)),
+        "total_units_sold": int(item.get("TotalUnitsSold", 0)),
+        "total_revenue": float(item.get("TotalRevenue", 0)),
+        "shipments": {
+            "preparing": int(item.get("ShipmentsPreparing", 0)),
+            "shipped": int(item.get("ShipmentsShipped", 0)),
+            "delivered": int(item.get("ShipmentsDelivered", 0)),
+        },
+        "updated_at": item.get("UpdatedAt"),
+    })

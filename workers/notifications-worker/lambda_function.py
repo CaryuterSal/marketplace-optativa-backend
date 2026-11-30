@@ -1,5 +1,7 @@
 import json
+from datetime import datetime, timezone
 from shared.db_postgres import get_connection
+from shared.db_dynamo import get_table
 from shared.notifications import send_email, send_sms
 
 
@@ -94,6 +96,19 @@ def lambda_handler(event, context):
                         )
                 user = _get_user_by_order(cur, order_id)
             conn_comm.commit()
+
+            seller_id = data.get("seller_id")
+            if seller_id and ship_status in ("SHIPPED", "DELIVERED"):
+                metrics_table = get_table("DYNAMO_SELLER_METRICS_TABLE", "SellerMetrics")
+                attr = "ShipmentsDelivered" if ship_status == "DELIVERED" else "ShipmentsShipped"
+                metrics_table.update_item(
+                    Key={"SellerID": f"SELL-{seller_id}"},
+                    UpdateExpression=f"SET UpdatedAt = :now ADD {attr} :inc",
+                    ExpressionAttributeValues={
+                        ":now": datetime.now(timezone.utc).isoformat(),
+                        ":inc": 1,
+                    },
+                )
 
             first_name = (user or {}).get("first_name", "cliente")
             if ship_status == "DELIVERED":
